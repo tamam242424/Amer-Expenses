@@ -1,0 +1,21 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function verifiedEmail() { return request.auth != null && request.auth.token.email_verified == true && request.auth.token.email is string; }
+    function uidMember() { return request.auth != null && exists(/databases/$(database)/documents/members/$(request.auth.uid)); }
+    function emailMember() { return verifiedEmail() && exists(/databases/$(database)/documents/members_email/$(request.auth.token.email)); }
+    function hasMembership() { return uidMember() || emailMember(); }
+    function role() { return uidMember() ? get(/databases/$(database)/documents/members/$(request.auth.uid)).data.role : get(/databases/$(database)/documents/members_email/$(request.auth.token.email)).data.role; }
+    function canRead() { return hasMembership() && role() in ['editor','viewer']; }
+    function canWrite() { return hasMembership() && role() == 'editor'; }
+    function amount(n) { return n is int && n >= 0 && n <= 100000000; }
+    function validMonth(m) { return m is string && m.matches('^[0-9]{4}-(0[1-9]|1[0-2])$'); }
+    function validBudget(d) { return d.keys().hasOnly(['salary','saving','bank','mother','telecom','petrol','reserve','personal']) && d.keys().hasAll(['salary','saving','bank','mother','telecom','petrol','reserve','personal']) && amount(d.salary) && d.salary > 0 && amount(d.saving) && amount(d.bank) && amount(d.mother) && amount(d.telecom) && amount(d.petrol) && amount(d.reserve) && amount(d.personal) && d.saving+d.bank+d.mother+d.telecom+d.petrol+d.reserve+d.personal<=d.salary; }
+    function validExpense(d) { return d.keys().hasOnly(['month','date','amount','category','note','createdAt','createdBy','updatedAt','updatedBy']) && d.keys().hasAll(['month','date','amount','category','note','createdAt','createdBy','updatedAt','updatedBy']) && validMonth(d.month) && d.date is string && d.date.matches('^'+d.month+'-(0[1-9]|[12][0-9]|3[01])$') && amount(d.amount) && d.amount>0 && d.category in ['bank','mother','telecom','petrol','reserve','personal'] && d.note is string && d.note.size()<=120 && d.createdBy is string && d.createdAt is timestamp && d.updatedBy==request.auth.uid && d.updatedAt==request.time; }
+    match /members/{uid} { allow get: if request.auth!=null && request.auth.uid==uid; allow list, write: if false; }
+    match /members_email/{email} { allow get: if verifiedEmail() && request.auth.token.email==email; allow list, write: if false; }
+    match /budgets/{month} { allow read: if canRead(); allow create,update: if canWrite() && validMonth(month) && validBudget(request.resource.data); allow delete: if false; }
+    match /expenses/{id} { allow read: if canRead(); allow create: if canWrite() && validExpense(request.resource.data) && request.resource.data.createdBy==request.auth.uid && request.resource.data.createdAt==request.time; allow update: if canWrite() && validExpense(request.resource.data) && request.resource.data.createdBy==resource.data.createdBy && request.resource.data.createdAt==resource.data.createdAt; allow delete: if canWrite(); }
+    match /{document=**} { allow read, write: if false; }
+  }
+}
